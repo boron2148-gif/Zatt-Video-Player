@@ -1,0 +1,135 @@
+package com.zatt.videoplayer;
+
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.PlayerView;
+
+public class PlayerActivity extends AppCompatActivity {
+    private ExoPlayer player;
+    private PlayerView playerView;
+    private View overlay;
+    private SeekBar seekBar;
+    private TextView currentTime, remainingTime, playButton, speedButton, muteButton, unlockButton;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean locked = false, muted = false;
+    private float savedVolume = 1f;
+    private final float[] speeds = {1f, 1.25f, 1.5f, 1.75f, 2f, 0.5f, 0.75f};
+    private int speedIndex = 0;
+
+    private final Runnable progressTask = new Runnable() {
+        @Override public void run() {
+            if (player != null && player.isPlaying()) updateProgress();
+            handler.postDelayed(this, 500);
+        }
+    };
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512);
+        setContentView(R.layout.activity_player);
+        playerView = findViewById(R.id.player_view);
+        overlay = findViewById(R.id.control_overlay);
+        seekBar = findViewById(R.id.seek_bar);
+        currentTime = findViewById(R.id.current_time);
+        remainingTime = findViewById(R.id.remaining_time);
+        playButton = findViewById(R.id.play_button);
+        speedButton = findViewById(R.id.speed_button);
+        muteButton = findViewById(R.id.mute_button);
+        unlockButton = findViewById(R.id.unlock_button);
+
+        String uriText = getIntent().getStringExtra("video_uri");
+        String name = getIntent().getStringExtra("video_name");
+        ((TextView)findViewById(R.id.video_title)).setText(name == null ? "Zatt Player" : name);
+        player = new ExoPlayer.Builder(this).build();
+        playerView.setPlayer(player);
+        player.setMediaItem(MediaItem.fromUri(Uri.parse(uriText)));
+        player.prepare();
+        player.play();
+
+        findViewById(R.id.back_button).setOnClickListener(v -> finish());
+        findViewById(R.id.play_button).setOnClickListener(v -> togglePlay());
+        findViewById(R.id.rewind_button).setOnClickListener(v -> player.seekTo(Math.max(0, player.getCurrentPosition()-10000)));
+        findViewById(R.id.forward_button).setOnClickListener(v -> player.seekTo(Math.min(player.getDuration(), player.getCurrentPosition()+10000)));
+        findViewById(R.id.previous_button).setOnClickListener(v -> player.seekTo(0));
+        findViewById(R.id.next_button).setOnClickListener(v -> Toast.makeText(this, "No next video in queue", Toast.LENGTH_SHORT).show());
+        findViewById(R.id.speed_label).setOnClickListener(v -> cycleSpeed());
+        speedButton.setOnClickListener(v -> cycleSpeed());
+        findViewById(R.id.mute_button).setOnClickListener(v -> toggleMute());
+        findViewById(R.id.lock_button).setOnClickListener(v -> toggleLock());
+        findViewById(R.id.bottom_lock_button).setOnClickListener(v -> toggleLock());
+        unlockButton.setOnClickListener(v -> toggleLock());
+        findViewById(R.id.cast_button).setOnClickListener(v -> toast("Connect a supported cast device"));
+        findViewById(R.id.subtitle_button).setOnClickListener(v -> toast("Subtitle selection is not available for this video"));
+        findViewById(R.id.quality_button).setOnClickListener(v -> toast("Playback quality depends on the video file"));
+        findViewById(R.id.audio_button).setOnClickListener(v -> toast("Audio track options"));
+        findViewById(R.id.headphone_button).setOnClickListener(v -> toast("Audio output follows your Android device"));
+        findViewById(R.id.extra_button).setOnClickListener(v -> toast("More player controls"));
+        findViewById(R.id.more_button).setOnClickListener(v -> toast("Zatt Video Player"));
+        findViewById(R.id.fullscreen_button).setOnClickListener(v -> getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512));
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) {
+                if (user && player != null && player.getDuration() > 0)
+                    player.seekTo(player.getDuration() * p / 1000L);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        playerView.setOnClickListener(v -> {
+            if (!locked) overlay.setVisibility(overlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        });
+        handler.post(progressTask);
+    }
+
+    private void togglePlay() {
+        if (player.isPlaying()) { player.pause(); playButton.setText("▶"); }
+        else { player.play(); playButton.setText("Ⅱ"); }
+    }
+    private void cycleSpeed() {
+        speedIndex = (speedIndex + 1) % speeds.length;
+        float speed = speeds[speedIndex];
+        player.setPlaybackParameters(new PlaybackParameters(speed));
+        String label = (speed == (int)speed) ? ((int)speed) + "X" : speed + "X";
+        speedButton.setText(label);
+        ((TextView)findViewById(R.id.speed_label)).setText(label);
+    }
+    private void toggleMute() {
+        muted = !muted;
+        player.setVolume(muted ? 0f : savedVolume);
+        muteButton.setText(muted ? "◖" : "◖×");
+    }
+    private void toggleLock() {
+        locked = !locked;
+        overlay.setVisibility(locked ? View.GONE : View.VISIBLE);
+        unlockButton.setVisibility(locked ? View.VISIBLE : View.GONE);
+    }
+    private void updateProgress() {
+        long duration = player.getDuration(), position = player.getCurrentPosition();
+        if (duration <= 0) return;
+        seekBar.setProgress((int)(position * 1000L / duration));
+        currentTime.setText(format(position));
+        remainingTime.setText("-" + format(Math.max(0, duration-position)));
+    }
+    private String format(long ms) {
+        long total = ms / 1000, h = total / 3600, m = (total % 3600) / 60, s = total % 60;
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d", h, m, s);
+    }
+    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+    @Override protected void onStop() { super.onStop(); if (player != null) player.pause(); }
+    @Override protected void onDestroy() {
+        handler.removeCallbacks(progressTask);
+        if (player != null) { playerView.setPlayer(null); player.release(); player = null; }
+        super.onDestroy();
+    }
+}
