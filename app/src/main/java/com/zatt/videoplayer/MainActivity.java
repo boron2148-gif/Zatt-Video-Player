@@ -2,19 +2,18 @@ package com.zatt.videoplayer;
 
 import android.Manifest;
 import android.content.ContentUris;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
-import android.view.GestureDetector;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -22,154 +21,153 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
-import androidx.media3.common.MediaItem;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.ui.PlayerView;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 
 public class MainActivity extends AppCompatActivity {
-    private ExoPlayer player;
-    private PlayerView playerView;
-    private TextView statusText, emptyText;
-    private ListView libraryList;
     private final ArrayList<Uri> videoUris = new ArrayList<>();
     private final ArrayList<String> videoNames = new ArrayList<>();
-    private AudioManager audioManager;
-    private int rotation = 0;
-    private float startBrightness = 0.5f;
-    private int startVolume = 0;
-
-    private final ActivityResultLauncher<String[]> videoPicker =
-        registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
-            if (uri != null) playVideo(uri, "Selected video");
-        });
+    private final ArrayList<String> folderNames = new ArrayList<>();
+    private ListView libraryList;
+    private TextView statusText, folderCount;
+    private LinearLayout recentContainer, folderContainer;
+    private ActivityResultLauncher<String[]> videoPicker;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        playerView = findViewById(R.id.player_view);
-        statusText = findViewById(R.id.status_text);
-        emptyText = findViewById(R.id.empty_text);
         libraryList = findViewById(R.id.library_list);
-        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        statusText = findViewById(R.id.status_text);
+        folderCount = findViewById(R.id.folder_count);
+        recentContainer = findViewById(R.id.recent_container);
+        folderContainer = findViewById(R.id.folder_container);
 
-        player = new ExoPlayer.Builder(this).build();
-        playerView.setPlayer(player);
-
-        findViewById(R.id.choose_button).setOnClickListener(v ->
-            videoPicker.launch(new String[]{"video/*"}));
-        findViewById(R.id.rotate_button).setOnClickListener(v -> rotateVideo());
-        findViewById(R.id.refresh_button).setOnClickListener(v -> loadLibrary());
+        videoPicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri != null) openPlayer(uri, "Selected video");
+        });
+        findViewById(R.id.choose_button).setOnClickListener(v -> videoPicker.launch(new String[]{"video/*"}));
+        findViewById(R.id.refresh_button).setOnClickListener(v -> checkVideoPermission());
+        findViewById(R.id.search_button).setOnClickListener(v -> showSearch());
+        findViewById(R.id.menu_button).setOnClickListener(v ->
+            Toast.makeText(this, "Zatt Video Player", Toast.LENGTH_SHORT).show());
+        findViewById(R.id.video_tab).setOnClickListener(v -> {});
+        findViewById(R.id.music_tab).setOnClickListener(v ->
+            Toast.makeText(this, "Music library coming soon", Toast.LENGTH_SHORT).show());
+        findViewById(R.id.playlist_tab).setOnClickListener(v ->
+            Toast.makeText(this, "Playlists coming soon", Toast.LENGTH_SHORT).show());
 
         libraryList.setOnItemClickListener((parent, view, position, id) ->
-            playVideo(videoUris.get(position), videoNames.get(position)));
-
-        setupSwipeControls();
+            openPlayer(videoUris.get(position), videoNames.get(position)));
         checkVideoPermission();
     }
 
     private void checkVideoPermission() {
         String permission = Build.VERSION.SDK_INT >= 33
-            ? Manifest.permission.READ_MEDIA_VIDEO
-            : Manifest.permission.READ_EXTERNAL_STORAGE;
+            ? Manifest.permission.READ_MEDIA_VIDEO : Manifest.permission.READ_EXTERNAL_STORAGE;
         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
             loadLibrary();
-        } else {
-            requestPermissions(new String[]{permission}, 20);
-        }
+        } else requestPermissions(new String[]{permission}, 20);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == 20 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-            loadLibrary();
-        } else {
-            statusText.setText("Allow video access to show your library");
-        }
+        if (requestCode == 20 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) loadLibrary();
+        else statusText.setText("Allow video access to show your videos");
     }
 
     private void loadLibrary() {
-        videoUris.clear();
-        videoNames.clear();
+        videoUris.clear(); videoNames.clear(); folderNames.clear();
         Uri collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-        String[] projection = {MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME};
+        String[] projection = {MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.RELATIVE_PATH};
         try (Cursor cursor = getContentResolver().query(collection, projection, null, null,
                 MediaStore.Video.Media.DATE_ADDED + " DESC")) {
             if (cursor != null) {
-                int idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID);
-                int nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME);
+                int idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID);
+                int nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME);
+                int pathCol = cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH);
+                LinkedHashSet<String> folders = new LinkedHashSet<>();
                 while (cursor.moveToNext()) {
-                    long id = cursor.getLong(idColumn);
-                    String name = cursor.getString(nameColumn);
+                    long id = cursor.getLong(idCol);
+                    String name = cursor.getString(nameCol);
+                    String path = pathCol >= 0 ? cursor.getString(pathCol) : "Videos";
                     videoUris.add(ContentUris.withAppendedId(collection, id));
                     videoNames.add(name == null ? "Video" : name);
+                    if (path != null) {
+                        String clean = path.replaceAll("/+$", "");
+                        String[] parts = clean.split("/");
+                        folders.add(parts.length == 0 ? "Videos" : parts[parts.length - 1]);
+                    }
                 }
+                folderNames.addAll(folders);
             }
-        } catch (SecurityException e) {
-            Toast.makeText(this, "Video permission is needed", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not load videos", Toast.LENGTH_SHORT).show();
         }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-            android.R.layout.simple_list_item_1, videoNames);
-        libraryList.setAdapter(adapter);
-        statusText.setText(videoNames.size() + " videos in your library");
+        statusText.setText(videoNames.size() + " VIDEOS");
+        folderCount.setText(folderNames.size() + " FOLDERS");
+        libraryList.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, videoNames));
+        buildRecent();
+        buildFolders();
     }
 
-    private void playVideo(Uri uri, String name) {
-        player.setMediaItem(MediaItem.fromUri(uri));
-        player.prepare();
-        player.play();
-        emptyText.setVisibility(View.GONE);
-        statusText.setText(name);
-    }
-
-    private void rotateVideo() {
-        rotation = (rotation + 90) % 360;
-        playerView.setRotation(rotation);
-        Toast.makeText(this, "Rotation: " + rotation + "°", Toast.LENGTH_SHORT).show();
-    }
-
-    private void setupSwipeControls() {
-        GestureDetector detector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) { return true; }
-            @Override public boolean onScroll(MotionEvent first, MotionEvent current,
-                                               float distanceX, float distanceY) {
-                if (first == null || Math.abs(distanceY) < Math.abs(distanceX)) return false;
-                float x = first.getX();
-                if (x < playerView.getWidth() / 2f) {
-                    WindowManager.LayoutParams params = getWindow().getAttributes();
-                    float brightness = params.screenBrightness < 0 ? 0.5f : params.screenBrightness;
-                    brightness = Math.max(0.02f, Math.min(1f, brightness - distanceY / 700f));
-                    params.screenBrightness = brightness;
-                    getWindow().setAttributes(params);
-                    statusText.setText("Brightness " + Math.round(brightness * 100) + "%");
-                } else {
-                    int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                    int currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                    int change = Math.round(-distanceY / 35f);
-                    int volume = Math.max(0, Math.min(max, currentVolume + change));
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0);
-                    statusText.setText("Volume " + Math.round(volume * 100f / max) + "%");
-                }
-                return true;
-            }
-        });
-        playerView.setOnTouchListener((v, event) -> {
-            detector.onTouchEvent(event);
-            return false;
-        });
-    }
-
-    @Override protected void onStop() {
-        super.onStop();
-        if (player != null) player.pause();
-    }
-
-    @Override protected void onDestroy() {
-        if (player != null) {
-            playerView.setPlayer(null);
-            player.release();
-            player = null;
+    private void buildRecent() {
+        recentContainer.removeAllViews();
+        int count = Math.min(videoUris.size(), 8);
+        for (int i = 0; i < count; i++) {
+            final int index = i;
+            TextView item = new TextView(this);
+            item.setText("▶  " + videoNames.get(i));
+            item.setTextColor(0xFFFFFFFF);
+            item.setTextSize(13);
+            item.setMaxLines(2);
+            item.setPadding(dp(14), dp(18), dp(14), dp(18));
+            item.setBackgroundColor(0xFF383838);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(190), dp(82));
+            lp.setMargins(0, 0, dp(10), 0);
+            recentContainer.addView(item, lp);
+            item.setOnClickListener(v -> openPlayer(videoUris.get(index), videoNames.get(index)));
         }
-        super.onDestroy();
     }
+
+    private void buildFolders() {
+        folderContainer.removeAllViews();
+        for (String folder : folderNames) {
+            TextView row = new TextView(this);
+            row.setText("▰     " + folder);
+            row.setTextColor(0xFFE5E5E5);
+            row.setTextSize(16);
+            row.setPadding(dp(18), dp(15), dp(12), dp(15));
+            folderContainer.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private void openPlayer(Uri uri, String name) {
+        Intent intent = new Intent(this, PlayerActivity.class);
+        intent.putExtra("video_uri", uri.toString());
+        intent.putExtra("video_name", name);
+        startActivity(intent);
+    }
+
+    private void showSearch() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Search videos");
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Search").setView(input)
+            .setPositiveButton("Search", (d, w) -> {
+                String q = input.getText().toString().toLowerCase();
+                ArrayList<String> filtered = new ArrayList<>();
+                for (String name : videoNames) if (name.toLowerCase().contains(q)) filtered.add(name);
+                libraryList.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, filtered));
+                libraryList.setOnItemClickListener((p, v, pos, id) -> {
+                    String selected = filtered.get(pos);
+                    int original = videoNames.indexOf(selected);
+                    if (original >= 0) openPlayer(videoUris.get(original), selected);
+                });
+            }).setNegativeButton("Cancel", null).show();
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    @Override protected void onResume() { super.onResume(); if (libraryList != null && videoUris.isEmpty()) checkVideoPermission(); }
 }
