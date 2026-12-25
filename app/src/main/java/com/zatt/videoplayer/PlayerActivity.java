@@ -157,9 +157,7 @@ public class PlayerActivity extends AppCompatActivity {
                 if (ready) updateProgress();
             }
         });
-        playerView.setOnClickListener(v -> {
-            if (!locked) overlay.setVisibility(overlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
-        });
+        playerView.setOnTouchListener((v, event) -> handlePlayerTouch(event));
         handler.post(progressTask);
     }
 
@@ -169,7 +167,7 @@ public class PlayerActivity extends AppCompatActivity {
         float width = playerView.getWidth();
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             downX = x; downY = y; adjustingSide = false;
-            return false;
+            return true;
         }
         if (event.getAction() == MotionEvent.ACTION_MOVE) {
             if (!adjustingSide && Math.abs(y - downY) > 12 && (downX < width * 0.28f || downX > width * 0.72f)) {
