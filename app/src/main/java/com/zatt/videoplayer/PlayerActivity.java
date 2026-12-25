@@ -13,11 +13,13 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
 public class PlayerActivity extends AppCompatActivity {
     private ExoPlayer player;
     private PlayerView playerView;
+    private AspectRatioFrameLayout videoFrame;
     private View overlay;
     private SeekBar seekBar;
     private TextView currentTime, remainingTime, playButton, speedButton, muteButton, unlockButton;
@@ -40,6 +42,7 @@ public class PlayerActivity extends AppCompatActivity {
         getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512);
         setContentView(R.layout.activity_player);
         playerView = findViewById(R.id.player_view);
+        videoFrame = playerView.findViewById(androidx.media3.ui.R.id.exo_content_frame);
         overlay = findViewById(R.id.control_overlay);
         seekBar = findViewById(R.id.seek_bar);
         currentTime = findViewById(R.id.current_time);
@@ -66,6 +69,7 @@ public class PlayerActivity extends AppCompatActivity {
         findViewById(R.id.next_button).setOnClickListener(v -> Toast.makeText(this, "No next video in queue", Toast.LENGTH_SHORT).show());
         findViewById(R.id.speed_label).setOnClickListener(v -> cycleSpeed());
         speedButton.setOnClickListener(v -> cycleSpeed());
+        findViewById(R.id.ratio_button).setOnClickListener(v -> showRatioSelector());
         findViewById(R.id.mute_button).setOnClickListener(v -> toggleMute());
         findViewById(R.id.lock_button).setOnClickListener(v -> toggleLock());
         findViewById(R.id.bottom_lock_button).setOnClickListener(v -> toggleLock());
@@ -75,8 +79,8 @@ public class PlayerActivity extends AppCompatActivity {
         findViewById(R.id.quality_button).setOnClickListener(v -> toast("Playback quality depends on the video file"));
         findViewById(R.id.audio_button).setOnClickListener(v -> toast("Audio track options"));
         findViewById(R.id.headphone_button).setOnClickListener(v -> toast("Audio output follows your Android device"));
-        findViewById(R.id.extra_button).setOnClickListener(v -> toast("More player controls"));
-        findViewById(R.id.more_button).setOnClickListener(v -> toast("Zatt Video Player"));
+        findViewById(R.id.extra_button).setOnClickListener(v -> showRatioSelector());
+        findViewById(R.id.more_button).setOnClickListener(v -> showRatioSelector());
         findViewById(R.id.fullscreen_button).setOnClickListener(v -> getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512));
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean user) {
@@ -90,6 +94,47 @@ public class PlayerActivity extends AppCompatActivity {
             if (!locked) overlay.setVisibility(overlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         });
         handler.post(progressTask);
+    }
+
+    private void showRatioSelector() {
+        String[] options = {"Original / Fit", "16:9", "18:9", "4:3", "1:1", "Fill screen", "Zoom"};
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Video aspect ratio")
+            .setItems(options, (dialog, which) -> applyRatio(which))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void applyRatio(int option) {
+        if (videoFrame == null) return;
+        videoFrame.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        switch (option) {
+            case 0:
+                videoFrame.setAspectRatio(0f);
+                break;
+            case 1:
+                videoFrame.setAspectRatio(16f / 9f);
+                break;
+            case 2:
+                videoFrame.setAspectRatio(18f / 9f);
+                break;
+            case 3:
+                videoFrame.setAspectRatio(4f / 3f);
+                break;
+            case 4:
+                videoFrame.setAspectRatio(1f);
+                break;
+            case 5:
+                videoFrame.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL);
+                videoFrame.setAspectRatio(0f);
+                break;
+            case 6:
+                videoFrame.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+                videoFrame.setAspectRatio(0f);
+                break;
+        }
+        String[] labels = {"Original / Fit", "16:9", "18:9", "4:3", "1:1", "Fill screen", "Zoom"};
+        ((TextView)findViewById(R.id.ratio_button)).setText(labels[option]);
     }
 
     private void togglePlay() {
