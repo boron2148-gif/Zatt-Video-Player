@@ -155,7 +155,12 @@ public class MainActivity extends AppCompatActivity {
             row.setPadding(dp(18), dp(15), dp(12), dp(15));
             row.setBackgroundResource(android.R.drawable.list_selector_background);
             folderContainer.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            row.setOnClickListener(v -> showFolder(folderPath, folderName));
+            row.setOnClickListener(v -> {
+                Intent intent = new Intent(this, FolderActivity.class);
+                intent.putExtra("folder_path", folderPath);
+                intent.putExtra("folder_name", folderName);
+                startActivity(intent);
+            });
         }
     }
 
