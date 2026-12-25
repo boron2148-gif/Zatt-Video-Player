@@ -10,7 +10,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -24,7 +26,7 @@ public class PlayerActivity extends AppCompatActivity {
     private SeekBar seekBar;
     private TextView currentTime, remainingTime, playButton, speedButton, muteButton, unlockButton;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean locked = false, muted = false;
+    private boolean locked = false, muted = false, userSeeking = false;
     private float savedVolume = 1f;
     private final float[] speeds = {1f, 1.25f, 1.5f, 1.75f, 2f, 0.5f, 0.75f};
     private int speedIndex = 0;
@@ -82,13 +84,39 @@ public class PlayerActivity extends AppCompatActivity {
         findViewById(R.id.extra_button).setOnClickListener(v -> showRatioSelector());
         findViewById(R.id.more_button).setOnClickListener(v -> showRatioSelector());
         findViewById(R.id.fullscreen_button).setOnClickListener(v -> getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512));
+        seekBar.setMax(1000);
+        seekBar.setEnabled(false);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (user && player != null && player.getDuration() > 0)
-                    player.seekTo(player.getDuration() * p / 1000L);
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                if (fromUser && player != null) {
+                    long duration = player.getDuration();
+                    if (duration != C.TIME_UNSET && duration > 0) {
+                        long previewPosition = duration * progress / 1000L;
+                        currentTime.setText(format(previewPosition));
+                        remainingTime.setText("-" + format(Math.max(0, duration - previewPosition)));
+                    }
+                }
             }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void onStartTrackingTouch(SeekBar s) {
+                userSeeking = true;
+            }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                if (player != null) {
+                    long duration = player.getDuration();
+                    if (duration != C.TIME_UNSET && duration > 0) {
+                        player.seekTo(duration * s.getProgress() / 1000L);
+                    }
+                }
+                userSeeking = false;
+                updateProgress();
+            }
+        });
+        player.addListener(new Player.Listener() {
+            @Override public void onPlaybackStateChanged(int playbackState) {
+                boolean ready = playbackState == Player.STATE_READY;
+                seekBar.setEnabled(ready && player.getDuration() != C.TIME_UNSET && player.getDuration() > 0);
+                if (ready) updateProgress();
+            }
         });
         playerView.setOnClickListener(v -> {
             if (!locked) overlay.setVisibility(overlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
@@ -160,8 +188,10 @@ public class PlayerActivity extends AppCompatActivity {
         unlockButton.setVisibility(locked ? View.VISIBLE : View.GONE);
     }
     private void updateProgress() {
+        if (userSeeking || player == null) return;
         long duration = player.getDuration(), position = player.getCurrentPosition();
-        if (duration <= 0) return;
+        if (duration == C.TIME_UNSET || duration <= 0) return;
+        seekBar.setEnabled(true);
         seekBar.setProgress((int)(position * 1000L / duration));
         currentTime.setText(format(position));
         remainingTime.setText("-" + format(Math.max(0, duration-position)));
