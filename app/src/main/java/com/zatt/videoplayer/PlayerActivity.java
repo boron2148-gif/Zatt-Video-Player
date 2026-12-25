@@ -6,10 +6,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.MotionEvent;
+import android.view.GestureDetector;
 import android.view.WindowManager;
 import android.media.AudioManager;
 import android.widget.SeekBar;
-import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
@@ -28,15 +28,16 @@ public class PlayerActivity extends AppCompatActivity {
     private View overlay;
     private SeekBar seekBar;
     private TextView currentTime, remainingTime, playButton, speedButton, muteButton, unlockButton, volumeValue, brightnessValue;
+    private View gestureArea;
+    private GestureDetector gestureDetector;
     private SeekBar volumeSlider, brightnessSlider;
     private AudioManager audioManager;
-    private float downX, downY;
+    private float downX, downY, activeGestureWidth;
     private boolean adjustingSide = false;
     private int sideMode = 0;
-    private float windowBrightness = -1f;
-    private final Handler handler = new Handler(Looper.getMainLooper());
+        private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean locked = false, muted = false, userSeeking = false;
-    private float savedVolume = 1f;
+    private int savedVolumeLevel = 1;
     private final float[] speeds = {1f, 1.25f, 1.5f, 1.75f, 2f, 0.5f, 0.75f};
     private int speedIndex = 0;
 
@@ -54,6 +55,7 @@ public class PlayerActivity extends AppCompatActivity {
         setContentView(R.layout.activity_player);
         playerView = findViewById(R.id.player_view);
         videoFrame = playerView.findViewById(androidx.media3.ui.R.id.exo_content_frame);
+        gestureArea = findViewById(R.id.video_gesture_area);
         overlay = findViewById(R.id.control_overlay);
         volumeSlider = findViewById(R.id.volume_slider);
         brightnessSlider = findViewById(R.id.brightness_slider);
@@ -62,15 +64,24 @@ public class PlayerActivity extends AppCompatActivity {
         audioManager = (AudioManager)getSystemService(AUDIO_SERVICE);
         int maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         int currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        savedVolumeLevel = currentVolume > 0 ? currentVolume : Math.max(1, maxVolume / 2);
+        muted = currentVolume == 0;
         volumeSlider.setProgress(maxVolume == 0 ? 0 : Math.round(currentVolume * 100f / maxVolume));
         brightnessSlider.setProgress(100);
         volumeValue.setText(volumeSlider.getProgress() + "%");
         brightnessValue.setText("100%");
         volumeSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
-                int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(max * value / 100f), 0);
                 volumeValue.setText(value + "%");
+                if (fromUser) {
+                    int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int level = Math.round(max * value / 100f);
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0);
+                    if (level > 0) savedVolumeLevel = level;
+                    muted = level == 0;
+                    if (player != null) player.setVolume(muted ? 0f : 1f);
+                    updateMuteButton();
+                }
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { showSidePanel(1); }
             @Override public void onStopTrackingTouch(SeekBar bar) { }
@@ -91,6 +102,7 @@ public class PlayerActivity extends AppCompatActivity {
         playButton = findViewById(R.id.play_button);
         speedButton = findViewById(R.id.speed_button);
         muteButton = findViewById(R.id.mute_button);
+        updateMuteButton();
         unlockButton = findViewById(R.id.unlock_button);
 
         String uriText = getIntent().getStringExtra("video_uri");
@@ -99,6 +111,18 @@ public class PlayerActivity extends AppCompatActivity {
         player = new ExoPlayer.Builder(this).build();
         playerView.setPlayer(player);
         player.setMediaItem(MediaItem.fromUri(Uri.parse(uriText)));
+        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent event) { return true; }
+            @Override public boolean onDoubleTap(MotionEvent event) {
+                long jump = event.getX() < activeGestureWidth / 2f ? -10000L : 10000L;
+                skipBy(jump);
+                return true;
+            }
+            @Override public boolean onSingleTapConfirmed(MotionEvent event) {
+                if (!locked) overlay.setVisibility(overlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                return true;
+            }
+        });
         player.prepare();
         player.play();
 
@@ -142,56 +166,93 @@ public class PlayerActivity extends AppCompatActivity {
             @Override public void onStopTrackingTouch(SeekBar s) {
                 if (player != null) {
                     long duration = player.getDuration();
-                    if (duration != C.TIME_UNSET && duration > 0) {
-                        player.seekTo(duration * s.getProgress() / 1000L);
+                    if (duration != C.TIME_UNSET && duration > 0 && player.isCurrentMediaItemSeekable()) {
+                        long target = duration * s.getProgress() / 1000L;
+                        player.seekTo(target);
+                        currentTime.setText(format(target));
+                        remainingTime.setText("-" + format(Math.max(0, duration - target)));
                     }
                 }
                 userSeeking = false;
-                updateProgress();
             }
         });
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int playbackState) {
-                boolean ready = playbackState == Player.STATE_READY;
-                seekBar.setEnabled(ready && player.getDuration() != C.TIME_UNSET && player.getDuration() > 0);
-                if (ready) updateProgress();
+                refreshSeekBarAvailability();
+            }
+            @Override public void onEvents(Player currentPlayer, Player.Events events) {
+                refreshSeekBarAvailability();
+            }
+            @Override public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
+                    Player.PositionInfo newPosition, int reason) {
+                updateProgress();
             }
         });
-        playerView.setOnTouchListener((v, event) -> handlePlayerTouch(event));
+        gestureArea.setOnTouchListener((v, event) -> handlePlayerTouch(v, event));
+        playerView.setOnTouchListener((v, event) -> handlePlayerTouch(v, event));
         handler.post(progressTask);
     }
 
-    private boolean handlePlayerTouch(MotionEvent event) {
+    private boolean handlePlayerTouch(View source, MotionEvent event) {
         if (locked) return true;
-        float x = event.getX(), y = event.getY();
-        float width = playerView.getWidth();
-        if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            downX = x; downY = y; adjustingSide = false;
+        activeGestureWidth = source.getWidth();
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            downX = event.getX();
+            downY = event.getY();
+            adjustingSide = false;
+            gestureDetector.onTouchEvent(event);
             return true;
         }
-        if (event.getAction() == MotionEvent.ACTION_MOVE) {
-            if (!adjustingSide && Math.abs(y - downY) > 12 && (downX < width * 0.28f || downX > width * 0.72f)) {
+        if (action == MotionEvent.ACTION_MOVE) {
+            float y = event.getY();
+            if (!adjustingSide && Math.abs(y - downY) > 12
+                    && (downX < activeGestureWidth * 0.25f || downX > activeGestureWidth * 0.75f)) {
                 adjustingSide = true;
-                sideMode = downX < width * 0.28f ? 2 : 1;
+                sideMode = downX < activeGestureWidth * 0.25f ? 2 : 1;
                 showSidePanel(sideMode);
             }
             if (adjustingSide) {
-                int change = Math.round((downY - y) * 100f / Math.max(300f, playerView.getHeight()));
-                int base = sideMode == 1 ? volumeSlider.getProgress() : brightnessSlider.getProgress();
-                int value = Math.max(0, Math.min(100, base + change));
-                if (sideMode == 1) volumeSlider.setProgress(value); else brightnessSlider.setProgress(value);
+                int change = Math.round((downY - y) * 100f / Math.max(300f, source.getHeight()));
+                SeekBar activeSlider = sideMode == 1 ? volumeSlider : brightnessSlider;
+                activeSlider.setProgress(Math.max(0, Math.min(100, activeSlider.getProgress() + change)));
                 downY = y;
                 return true;
             }
+            gestureDetector.onTouchEvent(event);
+            return true;
         }
-        if (event.getAction() == MotionEvent.ACTION_UP) {
-            if (adjustingSide) { adjustingSide = false; return true; }
-            if (Math.abs(x-downX) < 12 && Math.abs(y-downY) < 12) {
-                overlay.setVisibility(overlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (adjustingSide) {
+                adjustingSide = false;
+                return true;
             }
+            gestureDetector.onTouchEvent(event);
+            return true;
         }
-        return adjustingSide;
+        gestureDetector.onTouchEvent(event);
+        return true;
     }
+
+    private void skipBy(long offsetMs) {
+        if (player == null) return;
+        long duration = player.getDuration();
+        long target = Math.max(0L, player.getCurrentPosition() + offsetMs);
+        if (duration != C.TIME_UNSET && duration > 0) target = Math.min(target, duration);
+        player.seekTo(target);
+        toast(offsetMs < 0 ? "10 seconds back" : "10 seconds forward");
+    }
+
+    private void refreshSeekBarAvailability() {
+        if (player == null || seekBar == null) return;
+        long duration = player.getDuration();
+        boolean canSeek = player.getPlaybackState() == Player.STATE_READY
+                && duration != C.TIME_UNSET && duration > 0
+                && player.isCurrentMediaItemSeekable();
+        seekBar.setEnabled(canSeek);
+        if (canSeek) updateProgress();
+    }
+
     private void showSidePanel(int mode) {
         findViewById(R.id.volume_panel).setVisibility(mode == 1 ? View.VISIBLE : View.GONE);
         findViewById(R.id.brightness_panel).setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
@@ -251,9 +312,27 @@ public class PlayerActivity extends AppCompatActivity {
         ((TextView)findViewById(R.id.speed_label)).setText(label);
     }
     private void toggleMute() {
-        muted = !muted;
-        player.setVolume(muted ? 0f : savedVolume);
-        muteButton.setText(muted ? "◖" : "◖×");
+        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (!muted) {
+            int current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            if (current > 0) savedVolumeLevel = current;
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
+            muted = true;
+        } else {
+            int restore = Math.max(1, Math.min(savedVolumeLevel, max));
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, restore, 0);
+            savedVolumeLevel = restore;
+            muted = false;
+        }
+        if (player != null) player.setVolume(muted ? 0f : 1f);
+        int currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        volumeSlider.setProgress(max == 0 ? 0 : Math.round(currentVolume * 100f / max));
+        volumeValue.setText(volumeSlider.getProgress() + "%");
+        updateMuteButton();
+    }
+
+    private void updateMuteButton() {
+        if (muteButton != null) muteButton.setText(muted ? "🔇" : "🔊");
     }
     private void toggleLock() {
         locked = !locked;
