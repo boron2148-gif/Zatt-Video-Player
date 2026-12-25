@@ -35,7 +35,7 @@ public class PlayerActivity extends AppCompatActivity {
     private float downX, downY, activeGestureWidth;
     private boolean adjustingSide = false;
     private int sideMode = 0;
-        private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean locked = false, muted = false, userSeeking = false;
     private int savedVolumeLevel = 1;
     private final float[] speeds = {1f, 1.25f, 1.5f, 1.75f, 2f, 0.5f, 0.75f};
@@ -109,6 +109,7 @@ public class PlayerActivity extends AppCompatActivity {
         String name = getIntent().getStringExtra("video_name");
         ((TextView)findViewById(R.id.video_title)).setText(name == null ? "Zatt Player" : name);
         player = new ExoPlayer.Builder(this).build();
+        player.setVolume(muted ? 0f : 1f);
         playerView.setPlayer(player);
         player.setMediaItem(MediaItem.fromUri(Uri.parse(uriText)));
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -128,8 +129,8 @@ public class PlayerActivity extends AppCompatActivity {
 
         findViewById(R.id.back_button).setOnClickListener(v -> finish());
         findViewById(R.id.play_button).setOnClickListener(v -> togglePlay());
-        findViewById(R.id.rewind_button).setOnClickListener(v -> player.seekTo(Math.max(0, player.getCurrentPosition()-10000)));
-        findViewById(R.id.forward_button).setOnClickListener(v -> player.seekTo(Math.min(player.getDuration(), player.getCurrentPosition()+10000)));
+        findViewById(R.id.rewind_button).setOnClickListener(v -> skipBy(-10000L));
+        findViewById(R.id.forward_button).setOnClickListener(v -> skipBy(10000L));
         findViewById(R.id.previous_button).setOnClickListener(v -> player.seekTo(0));
         findViewById(R.id.next_button).setOnClickListener(v -> Toast.makeText(this, "No next video in queue", Toast.LENGTH_SHORT).show());
         findViewById(R.id.speed_label).setOnClickListener(v -> cycleSpeed());
